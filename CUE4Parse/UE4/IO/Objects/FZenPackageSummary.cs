@@ -41,18 +41,6 @@ public struct FZenPackageCellOffsets
     public int CellExportMapOffset;
 }
 
-[StructLayout(LayoutKind.Sequential)]
-public readonly struct FCellExportMapEntry
-{
-    public const int Size = 40;
-
-    public readonly ulong CookedSerialOffset;
-    public readonly ulong CookedSerialLayoutSize;
-    public readonly ulong CookedSerialSize;
-    public readonly FMappedName CppClassInfo;
-    public readonly ulong PublicExportHash;
-}
-
 public readonly struct FZenPackageSummary
 {
     /// <summary>Size of the summary when the package has a UE6 offset table (HeaderSize, Name, PackageFlags)</summary>

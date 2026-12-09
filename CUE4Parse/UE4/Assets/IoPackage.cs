@@ -38,11 +38,17 @@ public sealed class IoPackage : AbstractUePackage
     public readonly ulong[]? ImportedPublicExportHashes;
     public readonly FPackageObjectIndex[] ImportMap;
     public readonly FExportMapEntry[] ExportMap;
-    public readonly FBulkDataMapEntry[] BulkDataMap;
+    public readonly FPackageObjectIndex[] CellImportMap;
+    public readonly FCellExportMapEntry[] CellExportMap;
+    public readonly bool bHasInlineBulkDataSection;
+    public readonly FZenBulkDataLookupTableEntry[] BulkDataLookupTable;
+
+    /// <summary>旧名。本家で BulkDataLookupTable に改名されたので、既存の呼び出し側のために残している。</summary>
+    public FZenBulkDataLookupTableEntry[] BulkDataMap => BulkDataLookupTable;
 
     /// <summary>
-    /// UE6 inline bulk data section: offset in the package chunk where the inline payloads start (they run to the end of
-    /// the chunk), -1 when the package keeps its inline payloads inside the export data.
+    /// UE6 のインラインバルクデータ領域: パッケージチャンク内でインラインペイロードが始まる位置（チャンク末尾まで続く）。
+    /// ペイロードをエクスポートデータ内に持つ従来形式では -1。本家には無い JP 独自の情報で、書き戻しで使う。
     /// </summary>
     public long InlineBulkDataOffset => BaseRealm.InlineBulkDataOffset;
     public readonly Lazy<IoPackage?[]> ImportedPackages;
@@ -124,7 +130,10 @@ public sealed class IoPackage : AbstractUePackage
         NameMap = baseRealm.NameMap;
         ImportMap = baseRealm.ImportMap;
         ExportMap = baseRealm.ExportMap;
-        BulkDataMap = baseRealm.BulkDataMap;
+        CellImportMap = baseRealm.CellImportMap;
+        CellExportMap = baseRealm.CellExportMap;
+        bHasInlineBulkDataSection = baseRealm.bHasInlineBulkDataSection;
+        BulkDataLookupTable = baseRealm.BulkDataLookupTable;
         ImportedPublicExportHashes = baseRealm.ImportedPublicExportHashes;
         ImportedPackages = baseRealm.ImportedPackages;
         ImportedPackagesAllVersions = baseRealm.ImportedPackagesAllVersions;
@@ -179,11 +188,9 @@ public sealed class IoPackage : AbstractUePackage
             };
 
             // Versioning info
-            FZenPackageVersioningInfo? versioningInfo = null;
             if (summary.bHasVersioningInfo != 0)
             {
-                versioningInfo = new FZenPackageVersioningInfo(uassetAr);
-                ApplyVersioningInfo(realm, uassetAr, versioningInfo.Value);
+                ApplyVersioningInfo(realm, uassetAr, new FZenPackageVersioningInfo(uassetAr));
             }
             else
             {
@@ -206,16 +213,16 @@ public sealed class IoPackage : AbstractUePackage
             realm.Summary.NameCount = realm.NameMap.Length;
             realm.Name = CreateFNameFromMappedName(summary.Name, realm).Text;
             realm.PackageId = FPackageId.FromName(realm.Name);
-
-            realm.BulkDataMap = [];
-            // UE6 (EZenPackageVersion.InlineBulkDataSection): the bulk data lookup table moved after the export data.
-            // Unversioned packages can't be told apart by version, but the old layout always had the table
-            // (and its size) between the name map and the imported public export hashes.
-            // (upstream FabianFG/CUE4Parse#493)
-            var hasInlineBulkDataSection = (versioningInfo is { } vi && vi.ZenVersion >= EZenPackageVersion.InlineBulkDataSection)
+            realm.BulkDataLookupTable = [];
+            // UE6 (EZenPackageVersion.InlineBulkDataSection): バルクデータ参照表がエクスポートデータの後ろへ移動した。
+            // バージョン情報の無いパッケージは版で見分けられないが、旧形式なら名前表と ImportedPublicExportHashes の間に
+            // 必ず表（とそのサイズ）があるので、その隙間の大きさで判定する（本家の判定と同じ）。
+            var bHasInlineBulkDataSection = (!realm.Summary.bUnversioned && realm.ZenVersion >= EZenPackageVersion.InlineBulkDataSection)
                 || (uassetAr.Game >= GAME_UE6_0 && summary.ImportedPublicExportHashesOffset - uassetAr.Position < sizeof(long));
-            if (hasInlineBulkDataSection)
+            realm.bHasInlineBulkDataSection = bHasInlineBulkDataSection;
+            if (bHasInlineBulkDataSection)
             {
+                // ペイロード側（FByteBulkDataHeader）がインライン領域から読むための目印
                 realm.Archive.InlineBulkDataSection = true;
             }
             else if (uassetAr.Ver >= EUnrealEngineObjectUE5Version.DATA_RESOURCES || uassetAr.Game == GAME_TheFirstDescendant)
@@ -227,7 +234,7 @@ public sealed class IoPackage : AbstractUePackage
                 }
 
                 var bulkDataMapSize = uassetAr.Read<long>();
-                realm.BulkDataMap = uassetAr.ReadArray<FBulkDataMapEntry>((int) (bulkDataMapSize / FBulkDataMapEntry.Size));
+                realm.BulkDataLookupTable = uassetAr.ReadArray<FZenBulkDataLookupTableEntry>((int) (bulkDataMapSize / FZenBulkDataLookupTableEntry.Size));
             }
 
             // Imported public export hashes
@@ -249,13 +256,19 @@ public sealed class IoPackage : AbstractUePackage
             uassetAr.Position = summary.ExportMapOffset;
             realm.ExportMap = uasset.ReadArray(realm.Summary.ExportCount, () => new FExportMapEntry(uassetAr));
 
-            if (hasInlineBulkDataSection)
+            // Cell Import Map
+            uassetAr.Position = cellOffsets.CellImportMapOffset;
+            realm.CellImportMap = uasset.ReadArray<FPackageObjectIndex>((cellOffsets.CellExportMapOffset - cellOffsets.CellImportMapOffset) / FPackageObjectIndex.Size);
+
+            // Cell Export Map
+            uassetAr.Position = cellOffsets.CellExportMapOffset;
+            realm.CellExportMap = uasset.ReadArray<FCellExportMapEntry>((summary.ExportBundleEntriesOffset - cellOffsets.CellExportMapOffset) / FCellExportMapEntry.Size);
+
+            if (bHasInlineBulkDataSection)
             {
-                // [Header][Exports][Pad to 8][int64 LookupTableSize][LookupTable][Inline payloads]
-                var cellExportCount = (summary.ExportBundleEntriesOffset - cellOffsets.CellExportMapOffset) / FCellExportMapEntry.Size;
-                uassetAr.Position = cellOffsets.CellExportMapOffset;
-                var cellExports = cellExportCount > 0 ? uassetAr.ReadArray<FCellExportMapEntry>(cellExportCount) : [];
-                realm.BulkDataMap = ReadTrailingBulkDataLookupTable(uassetAr, summary.HeaderSize, realm.ExportMap, cellExports, out realm.InlineBulkDataOffset);
+                // [Header][Exports][8 揃え][int64 表サイズ][参照表][インラインペイロード]
+                // 本家は表だけ読むが、JP ではペイロードの開始位置も覚えておく（書き戻しとペイロード読み出しで使う）
+                realm.BulkDataLookupTable = ReadTrailingBulkDataLookupTable(uassetAr, summary.HeaderSize, realm.ExportMap, realm.CellExportMap, out realm.InlineBulkDataOffset);
             }
 
             // Export bundle entries
@@ -328,7 +341,7 @@ public sealed class IoPackage : AbstractUePackage
         if (isOptionalSegment)
         {
             realm.Archive.RealmNameMap = realm.NameMap;
-            realm.Archive.BulkDataMap = realm.BulkDataMap;
+            realm.Archive.BulkDataMap = realm.BulkDataLookupTable;
             realm.Archive.RealmPackageFlags = realm.Summary.PackageFlags;
         }
 
@@ -381,6 +394,7 @@ public sealed class IoPackage : AbstractUePackage
 
     private static void ApplyVersioningInfo(RealmData realm, FAssetArchive uassetAr, FZenPackageVersioningInfo versioningInfo)
     {
+        realm.ZenVersion = versioningInfo.ZenVersion;
         realm.Summary.FileVersionUE = versioningInfo.PackageVersion;
         realm.Summary.FileVersionLicenseeUE = (EUnrealEngineObjectLicenseeUEVersion) versioningInfo.LicenseeVersion;
         realm.Summary.CustomVersionContainer = versioningInfo.CustomVersions;
@@ -391,7 +405,7 @@ public sealed class IoPackage : AbstractUePackage
         }
     }
 
-    private static FBulkDataMapEntry[] ReadTrailingBulkDataLookupTable(FAssetArchive uassetAr, uint headerSize, FExportMapEntry[] exportMap, FCellExportMapEntry[] cellExportMap, out long inlineBulkDataOffset)
+    private static FZenBulkDataLookupTableEntry[] ReadTrailingBulkDataLookupTable(FAssetArchive uassetAr, uint headerSize, FExportMapEntry[] exportMap, FCellExportMapEntry[] cellExportMap, out long inlineBulkDataOffset)
     {
         inlineBulkDataOffset = -1;
         ulong lastExportEnd = 0;
@@ -406,10 +420,10 @@ public sealed class IoPackage : AbstractUePackage
 
         uassetAr.Position = tableOffset;
         var tableSize = uassetAr.Read<long>();
-        if (tableSize < 0 || tableSize % FBulkDataMapEntry.Size != 0 || uassetAr.Position + tableSize > uassetAr.Length)
+        if (tableSize < 0 || tableSize % FZenBulkDataLookupTableEntry.Size != 0 || uassetAr.Position + tableSize > uassetAr.Length)
             return [];
         inlineBulkDataOffset = uassetAr.Position + tableSize;
-        return tableSize == 0 ? [] : uassetAr.ReadArray<FBulkDataMapEntry>((int) (tableSize / FBulkDataMapEntry.Size));
+        return tableSize == 0 ? [] : uassetAr.ReadArray<FZenBulkDataLookupTableEntry>((int) (tableSize / FZenBulkDataLookupTableEntry.Size));
     }
 
     /// <summary>
@@ -489,17 +503,19 @@ public sealed class IoPackage : AbstractUePackage
             .Where(entry => entry.LocalExportIndex < (uint) realm.ExportMap.Length).ToArray();
 
         // Bulk data lookup table, its offsets (and the inline payload offsets) are relative to the chunk
-        realm.BulkDataMap = [];
+        realm.BulkDataLookupTable = [];
         var bulkSpan = table.Find("zbdm");
         if (bulkSpan.IsValid && bulkSpan.Size > 0 && bulkSpan.Offset + bulkSpan.Size <= uassetAr.Length)
         {
             uassetAr.Position = bulkSpan.Offset;
-            realm.BulkDataMap = uassetAr.ReadArray<FBulkDataMapEntry>((int) (bulkSpan.Size / FBulkDataMapEntry.Size));
+            realm.BulkDataLookupTable = uassetAr.ReadArray<FZenBulkDataLookupTableEntry>((int) (bulkSpan.Size / FZenBulkDataLookupTableEntry.Size));
         }
         var inlineSpan = table.Find("zibd");
         realm.InlineBulkDataOffset = inlineSpan.IsValid ? inlineSpan.Offset
             : bulkSpan.IsValid ? bulkSpan.Offset + bulkSpan.Size : uassetAr.Length;
         realm.Archive.InlineBulkDataSection = true;
+        // SPOT 形式は常にインライン領域を持つ（本家の bHasInlineBulkDataSection と揃えておく）
+        realm.bHasInlineBulkDataSection = true;
 
         (_, realm.ImportedPackageIds) = GetStoreEntryAndImportedPackageIds(realm, containerHeader, provider, isOptionalSegment);
 
@@ -899,10 +915,14 @@ public sealed class IoPackage : AbstractUePackage
         public FPackageFileSummary Summary = null!;
         public string Name = string.Empty;
         public FPackageId PackageId;
-        public FNameEntrySerialized[] NameMap = null!;
-        public FPackageObjectIndex[] ImportMap = null!;
+        public EZenPackageVersion ZenVersion;
+        public FNameEntrySerialized[] NameMap = [];
+        public FPackageObjectIndex[] ImportMap = [];
+        public FPackageObjectIndex[] CellImportMap = [];
+        public FCellExportMapEntry[] CellExportMap = [];
         public FExportMapEntry[] ExportMap = null!;
-        public FBulkDataMapEntry[] BulkDataMap = null!;
+        public bool bHasInlineBulkDataSection;
+        public FZenBulkDataLookupTableEntry[] BulkDataLookupTable = null!;
         public ulong[]? ImportedPublicExportHashes;
         public FPackageId[] ImportedPackageIds = [];
         public FExportBundleHeader[]? ExportBundleHeaders;

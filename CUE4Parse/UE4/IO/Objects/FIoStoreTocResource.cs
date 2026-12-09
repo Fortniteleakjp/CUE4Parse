@@ -30,10 +30,10 @@ namespace CUE4Parse.UE4.IO.Objects
         public readonly CompressionMethod[] CompressionMethods;
         public readonly EIoEncryptionMethod EncryptionMethod;
         public readonly FIoStoreEncryptionIV[] EncryptionIVs;
-        /// <summary>EncryptedTocSections: IV of the runtime block (chunk ids + directory index) and of the tooling block (metas + source hashes)</summary>
-        public readonly FIoStoreEncryptionIV[] TocSectionIVs = [];
-        /// <summary>TocPatchFlags: per TOC entry flags of patch containers (bit 0 = deleted)</summary>
-        public readonly byte[]? PatchFlags;
+        /// <summary>EncryptedTocSections: ランタイムブロック（チャンクID＋ディレクトリインデックス）とツーリングブロック（メタ＋ソースハッシュ）の IV</summary>
+        public readonly FIoStoreEncryptionIV[] TocSectionsIVs = [];
+        /// <summary>TocPatchFlags: パッチコンテナの TOC エントリごとのフラグ（本家と同じ型）</summary>
+        public readonly EIoStoreTocPatchFlags[]? PatchFlags;
         private byte[]? _encryptedChunkIds;
         private byte[]? _encryptedToolingSections;
         public bool HasEncryptedSectionsPending => _encryptedChunkIds != null;
@@ -59,14 +59,15 @@ namespace CUE4Parse.UE4.IO.Objects
         public FIoStoreTocEntryMeta[]? ChunkMetas { get; private set; }
 
         /// <summary>
-        /// EncryptedTocSections: decrypts the chunk ids (and chunk metas) once the key is known. The directory index is
-        /// decrypted by <see cref="DecryptDirectoryIndex"/> since it continues the counter of the chunk ids.
+        /// EncryptedTocSections: キーが分かった時点でチャンクID（とチャンクメタ）を復号する。
+        /// ディレクトリインデックスはチャンクIDの CTR カウンタの続きなので <see cref="DecryptDirectoryIndex"/> 側で復号する。
+        /// 本家は Mount 冒頭でキー未確定のまま呼ぶ形なので、キーが無いときは何もしないで後回しにする。
         /// </summary>
-        public void DecryptSections(FAesKey key)
+        public void DecryptSections(FAesKey? key)
         {
-            if (_encryptedChunkIds == null) return;
+            if (_encryptedChunkIds == null || key == null) return;
 
-            var runtimeIv = TocSectionIVs.Length > FIoStoreTocHeader.RuntimeBlockIVIdx ? TocSectionIVs[FIoStoreTocHeader.RuntimeBlockIVIdx].Bytes : new byte[FIoStoreEncryptionIV.Size];
+            var runtimeIv = TocSectionsIVs.Length > FIoStoreTocHeader.RuntimeBlockIVIdx ? TocSectionsIVs[FIoStoreTocHeader.RuntimeBlockIVIdx].Bytes : new byte[FIoStoreEncryptionIV.Size];
             var chunkIds = _encryptedChunkIds.CryptCtr(0, _encryptedChunkIds.Length, key, runtimeIv);
             using (var chunkIdsAr = new FByteArchive("ChunkIds", chunkIds))
                 ChunkIds = chunkIdsAr.ReadArray<FIoChunkId>((int) Header.TocEntryCount);
@@ -74,7 +75,7 @@ namespace CUE4Parse.UE4.IO.Objects
 
             if (_encryptedToolingSections != null)
             {
-                var toolingIv = TocSectionIVs.Length > FIoStoreTocHeader.ToolingBlockIVIdx ? TocSectionIVs[FIoStoreTocHeader.ToolingBlockIVIdx].Bytes : new byte[FIoStoreEncryptionIV.Size];
+                var toolingIv = TocSectionsIVs.Length > FIoStoreTocHeader.ToolingBlockIVIdx ? TocSectionsIVs[FIoStoreTocHeader.ToolingBlockIVIdx].Bytes : new byte[FIoStoreEncryptionIV.Size];
                 var tooling = _encryptedToolingSections.CryptCtr(0, _encryptedToolingSections.Length, key, toolingIv);
                 using var toolingAr = new FByteArchive("ChunkMetas", tooling);
                 ChunkMetas = new FIoStoreTocEntryMeta[Header.TocEntryCount];
@@ -84,10 +85,10 @@ namespace CUE4Parse.UE4.IO.Objects
             }
         }
 
-        /// <summary>EncryptedTocSections: the directory index follows the chunk ids within the AES-CTR runtime block.</summary>
+        /// <summary>EncryptedTocSections: ディレクトリインデックスは AES-CTR ランタイムブロック内でチャンクIDの直後に続く。</summary>
         public byte[] DecryptDirectoryIndex(byte[] bytes, int beginOffset, int count, FAesKey key)
         {
-            var runtimeIv = TocSectionIVs[FIoStoreTocHeader.RuntimeBlockIVIdx].Bytes;
+            var runtimeIv = TocSectionsIVs[FIoStoreTocHeader.RuntimeBlockIVIdx].Bytes;
             return bytes.CryptCtr(beginOffset, count, key, runtimeIv, Header.ChunkIdsSize / (uint) Aes.ALIGN);
         }
 
@@ -121,7 +122,7 @@ namespace CUE4Parse.UE4.IO.Objects
             }
 
             // Chunk IDs, encrypted with the directory index from EncryptedTocSections
-            if (Header.HasEncryptedTocSections)
+            if (Header.HasEncryptedTocSections())
             {
                 _encryptedChunkIds = archive.ReadBytes((int) Header.ChunkIdsSize);
                 ChunkIds = new FIoChunkId[Header.TocEntryCount];
@@ -182,15 +183,16 @@ namespace CUE4Parse.UE4.IO.Objects
             }
 
             var directoryIndexIVCount = !Header.HasTocSectionsLayout && Header.ContainerFlags.HasFlag(EIoContainerFlags.Indexed) ? 1 : 0;
-            var expectedIVCount = Header.EncryptionMethod == EIoEncryptionMethod.AES_CTR ? Header.TocCompressedBlockEntryCount + directoryIndexIVCount : 0;
+            var expectedIVCount = Header.EncryptionMethodNeedsStoredIVs() ? Header.TocCompressedBlockEntryCount + directoryIndexIVCount : 0;
 
             if (Header.EncryptionIVCount != expectedIVCount)
                 throw new ParserException(Ar, $"TOC has {Header.EncryptionIVCount} encryption IVs but {Header.EncryptionMethod} over {Header.TocCompressedBlockEntryCount} compression bocks needs {expectedIVCount}");
 
             EncryptionMethod = Header.EncryptionMethod;
             EncryptionIVs = Header.EncryptionIVCount > 0 ? archive.ReadArray((int)Header.EncryptionIVCount, () => new FIoStoreEncryptionIV(archive)) : [];
-            if (Header.TocSectionIVCount > 0)
-                TocSectionIVs = archive.ReadArray(Header.TocSectionIVCount, () => new FIoStoreEncryptionIV(archive));
+            var tocSectionIVCount = Header.GetTocSectionIVCount();
+            if (tocSectionIVCount > 0)
+                TocSectionsIVs = archive.ReadArray((int) tocSectionIVCount, () => new FIoStoreEncryptionIV(archive));
 
             // Compression methods
             var nameLength = (int) Header.CompressionMethodNameLength;
@@ -223,7 +225,7 @@ namespace CUE4Parse.UE4.IO.Objects
                 // tocSignature and blockSignature both byte[hashSize]
                 // and ChunkBlockSignature of FSHAHash[Header.TocCompressedBlockEntryCount]
                 archive.Position += hashSize + hashSize;
-                if (Header.HasEncryptedTocSections) archive.Position += hashSize; // IV signature
+                if (Header.HasEncryptedTocSections()) archive.Position += hashSize; // IV signature
                 archive.Position += FSHAHash.SIZE * Header.TocCompressedBlockEntryCount;
 
                 // You could verify hashes here but nah
@@ -232,7 +234,7 @@ namespace CUE4Parse.UE4.IO.Objects
             // Patch containers have patch flags for each TOC entry
             if (Header.Version >= EIoStoreTocVersion.TocPatchFlags && Header.ContainerFlags.HasFlag(EIoContainerFlags.Patch))
             {
-                PatchFlags = archive.ReadBytes((int) Header.TocEntryCount);
+                PatchFlags = archive.ReadArray<EIoStoreTocPatchFlags>((int) Header.TocEntryCount);
             }
 
             // Directory index
@@ -252,7 +254,7 @@ namespace CUE4Parse.UE4.IO.Objects
             }
 
             // Meta
-            if (readOptions.HasFlag(EIoStoreTocReadOptions.ReadTocMeta) && Header.HasEncryptedTocSections)
+            if (readOptions.HasFlag(EIoStoreTocReadOptions.ReadTocMeta) && Header.HasEncryptedTocSections())
             {
                 // Chunk metas then source hashes, decrypted with the chunk ids
                 _encryptedToolingSections = archive.ReadBytes((int) (Header.ChunkMetaDataSize + Header.SourceHashesSize));
@@ -280,5 +282,11 @@ namespace CUE4Parse.UE4.IO.Objects
                 }
             }
         }
+    }
+
+    public enum EIoStoreTocPatchFlags : byte
+    {
+        None = 0,
+        Deleted = (1 << 0)
     }
 }

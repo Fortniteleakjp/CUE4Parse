@@ -20,7 +20,7 @@ namespace CUE4Parse.UE4.Assets.Readers
         public int AbsoluteOffset;
 
         // Bulk data map of the save realm this archive was created from. Only set for optional segments
-        internal FBulkDataMapEntry[]? BulkDataMap;
+        internal FZenBulkDataLookupTableEntry[]? BulkDataMap;
 
         // UE6 (EZenPackageVersion.InlineBulkDataSection): inline bulk data payloads follow the export data of the
         // package chunk and the bulk data lookup table holds their offsets in the chunk

@@ -54,8 +54,8 @@ namespace CUE4Parse.UE4.IO.Objects
         NoExportInfo = 3,
         SoftPackageReferences = 4,
         SoftPackageReferencesOffset  = 5,
-        RefOnlyPackages = 6, // UE6: reference-only package ids (e.g. Verse paths)
-        AlignedArrays = 7, // UE6: counts precede the arrays to keep them 8 byte aligned
+        RefOnlyPackages = 6,
+        AlignedArrays = 7,
 
         LatestPlusOne,
         Latest = LatestPlusOne - 1
@@ -77,8 +77,10 @@ namespace CUE4Parse.UE4.IO.Objects
         public FIoContainerHeaderPackageRedirect[] PackageRedirects;
         public FIoContainerHeaderSerialInfo SoftPackageReferencesSerialInfo;
         public FIoContainerHeaderSoftPackageReferences SoftPackageReferences;
-        /// <summary>Reference-only packages: package ids with no package body, only soft package references</summary>
-        public FPackageId[] RefOnlyPackageIds = [];
+        // 構造体フィールドの既定値だと PackageIds が null のままになるので、旧バージョンでも空配列になるよう初期化しておく
+        public FIoContainerHeaderRefOnlyPackages RefOnlyPackages = new();
+        /// <summary>旧 JP 版の名前。中身は <see cref="RefOnlyPackages"/> の PackageIds と同じ。</summary>
+        public FPackageId[] RefOnlyPackageIds => RefOnlyPackages.PackageIds;
 
         public FIoContainerHeader(FArchive Ar)
         {
@@ -110,26 +112,20 @@ namespace CUE4Parse.UE4.IO.Objects
                 Ar.Position = continuePos;
             }
 
-            ReadPackageIdsAndEntries(Ar, out PackageIds, out StoreEntries);
+            SerializePackageArrays(Ar, out PackageIds, out StoreEntries);
 
             if (Version >= EIoContainerHeaderVersion.OptionalSegmentPackages)
             {
-                ReadPackageIdsAndEntries(Ar, out OptionalSegmentPackageIds, out OptionalSegmentStoreEntries);
+                SerializePackageArrays(Ar, out OptionalSegmentPackageIds, out OptionalSegmentStoreEntries);
             }
             if (Version >= EIoContainerHeaderVersion.Initial)
             {
                 ContainerNameMap = FNameEntrySerialized.LoadNameBatch(Ar);
             }
+
             if (Version >= EIoContainerHeaderVersion.AlignedArrays)
             {
-                Ar.Position = Ar.Position.Align(sizeof(ulong));
-                var numLocalizedPackages = Ar.Read<int>();
-                var numPackageRedirects = Ar.Read<int>();
-                var numRefOnlyPackages = Ar.Read<int>();
-                Ar.Position += sizeof(uint); // Reserved
-                LocalizedPackages = Ar.ReadArray<FIoContainerHeaderLocalizedPackage>(numLocalizedPackages);
-                PackageRedirects = Ar.ReadArray<FIoContainerHeaderPackageRedirect>(numPackageRedirects);
-                RefOnlyPackageIds = Ar.ReadArray<FPackageId>(numRefOnlyPackages);
+                SerializeAlignedNameTables(Ar);
             }
             else
             {
@@ -137,12 +133,12 @@ namespace CUE4Parse.UE4.IO.Objects
                 {
                     LocalizedPackages = Ar.ReadArray<FIoContainerHeaderLocalizedPackage>();
                 }
+
                 PackageRedirects = Ar.ReadArray<FIoContainerHeaderPackageRedirect>();
                 if (Version >= EIoContainerHeaderVersion.RefOnlyPackages)
-                {
-                    RefOnlyPackageIds = Ar.ReadArray<FPackageId>();
-                }
+                    RefOnlyPackages.PackageIds = Ar.ReadArray<FPackageId>();
             }
+
             if (Version == EIoContainerHeaderVersion.SoftPackageReferences)
             {
                 SoftPackageReferences = new FIoContainerHeaderSoftPackageReferences(Ar);
@@ -153,20 +149,43 @@ namespace CUE4Parse.UE4.IO.Objects
             }
         }
 
+        private void SerializePackageArrays(FArchive Ar, out FPackageId[] packageIds, out FFilePackageStoreEntry[] storeEntries)
+        {
+            if (Version < EIoContainerHeaderVersion.AlignedArrays)
+            {
+                ReadPackageIdsAndEntries(Ar, out packageIds, out storeEntries);
+                return;
+            }
+
+            var numPackageIds = Ar.Read<int>();
+            var storeEntriesSize = Ar.Read<int>();
+
+            packageIds = Ar.ReadArray<FPackageId>(numPackageIds);
+            var storeEntriesEnd = Ar.Position + storeEntriesSize;
+            storeEntries = Ar.ReadArray(packageIds.Length, () => new FFilePackageStoreEntry(Ar, Version));
+            Ar.Position = storeEntriesEnd;
+        }
+
+        private void SerializeAlignedNameTables(FArchive Ar)
+        {
+            // Can be simplified but this is how UE does it
+            var padding = Ar.Position.Align(sizeof(ulong)) - Ar.Position;
+            Ar.Position += padding;
+
+            var numLocalizedPackages = Ar.Read<int>();
+            var numPackageRedirects = Ar.Read<int>();
+            var numRefOnlyPackages = Ar.Read<int>();
+            Ar.Position += sizeof(uint); // reserved
+
+            LocalizedPackages = Ar.ReadArray<FIoContainerHeaderLocalizedPackage>(numLocalizedPackages);
+            PackageRedirects = Ar.ReadArray<FIoContainerHeaderPackageRedirect>(numPackageRedirects);
+            RefOnlyPackages.PackageIds = Ar.ReadArray<FPackageId>(numRefOnlyPackages);
+        }
+
         private void ReadPackageIdsAndEntries(FArchive Ar, out FPackageId[] packageIds, out FFilePackageStoreEntry[] storeEntries)
         {
-            int storeEntriesSize;
-            if (Version >= EIoContainerHeaderVersion.AlignedArrays)
-            {
-                var numPackageIds = Ar.Read<int>();
-                storeEntriesSize = Ar.Read<int>();
-                packageIds = Ar.ReadArray<FPackageId>(numPackageIds);
-            }
-            else
-            {
-                packageIds = Ar.ReadArray<FPackageId>();
-                storeEntriesSize = Ar.Read<int>();
-            }
+            packageIds = Ar.ReadArray<FPackageId>();
+            var storeEntriesSize = Ar.Read<int>();
             var storeEntriesEnd = Ar.Position + storeEntriesSize;
             storeEntries = Ar.ReadArray(packageIds.Length, () => new FFilePackageStoreEntry(Ar, Version));
             Ar.Position = storeEntriesEnd;

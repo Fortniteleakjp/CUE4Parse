@@ -173,6 +173,7 @@ public enum EGame : uint
         GAME_GangstarMirageCity = GAME_UE4_27 + 39,
         GAME_ArcheAgeWar = GAME_UE4_27 + 40,
         GAME_GhostwireTokyo = GAME_UE4_27 + 41,
+        GAME_DeltaForceMobile = GAME_UE4_27 + 42,
     GAME_UE4_28 = GameUtils.GameUe4Base + (28 << 16),
 
     GAME_UE4_LATEST = GAME_UE4_28,
@@ -289,6 +290,7 @@ public enum EGame : uint
         GAME_ConanExilesEnhanced = GAME_UE5_8 + 1,
         GAME_ARKSurvivalAscended = GAME_UE5_8 + 2,
         GAME_MisaOnline = GAME_UE5_8 + 3,
+        GAME_CinderCity = GAME_UE5_8 + 4,
     GAME_UE5_9 = GameUtils.GameUe5Base + (9 << 16),
 
     GAME_UE5_LATEST = GAME_UE5_9,

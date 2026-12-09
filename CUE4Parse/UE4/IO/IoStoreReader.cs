@@ -1,9 +1,6 @@
-using System.Buffers;
-using System.Diagnostics;
-using System.Runtime.CompilerServices;
-using System.Text;
 using CUE4Parse.Encryption.Aes;
 using CUE4Parse.FileProvider.Objects;
+using CUE4Parse.GameTypes.FF7.Assets.Exports;
 using CUE4Parse.GameTypes.ProSpi.Encryption.Aes;
 using CUE4Parse.UE4.Assets.Objects;
 using CUE4Parse.UE4.Exceptions;
@@ -16,6 +13,10 @@ using CUE4Parse.UE4.VirtualFileSystem;
 using CUE4Parse.Utils;
 using GenericReader;
 using OffiUtils;
+using System.Buffers;
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using System.Text;
 
 namespace CUE4Parse.UE4.IO;
 
@@ -459,6 +460,8 @@ public partial class IoStoreReader : AbstractAesVfsReader
         var watch = new Stopwatch();
         watch.Start();
 
+        // 暗号化 TOC セクションの復号は ProcessIndex 内の DecryptTocSections で行う。
+        // キー検証後に復号し、ChunkIds から作る索引も作り直す必要があるため、ここ（本家の位置）では呼ばない。
         ProcessIndex(pathComparer);
         InitializeContainerHeader();
 
@@ -549,9 +552,10 @@ public partial class IoStoreReader : AbstractAesVfsReader
             return base.DecryptBytes(bytes, beginOffset, count, key, isIndex);
         if (!isIndex)
             throw new InvalidOperationException("AES-CTR IoStore data requires a compression-block IV.");
-        if (TocResource.Header.HasEncryptedTocSections)
+        if (TocResource.Header.HasEncryptedTocSections())
             return TocResource.DecryptDirectoryIndex(bytes, beginOffset, count, key);
 
+        // 旧レイアウトではディレクトリインデックス用の IV が EncryptionIVs の末尾に入っている
         var directoryIndexIv = TocResource.EncryptionIVs[^1];
         return bytes.CryptCtr(beginOffset, count, key, directoryIndexIv.Bytes);
     }

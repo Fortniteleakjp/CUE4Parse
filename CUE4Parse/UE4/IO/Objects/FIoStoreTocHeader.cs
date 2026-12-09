@@ -71,20 +71,15 @@ public class FIoStoreTocHeader
     public uint SourceHashesSize;
     private readonly ulong[] _reserved9;
 
-    public const int EncryptedTocSectionIVCount = 2;
-    public const int RuntimeBlockIVIdx = 0;
-    public const int ToolingBlockIVIdx = 1;
-
-    /// <summary>EncryptedTocSections layout: chunk ids, directory index, chunk metas and source hashes sizes are stored in the header.</summary>
-    public bool HasTocSectionsLayout => Version >= EIoStoreTocVersion.EncryptedTocSections;
-
-    /// <summary>Chunk ids + directory index (runtime block) and chunk metas + source hashes (tooling block) are AES-CTR encrypted.</summary>
-    public bool HasEncryptedTocSections => HasTocSectionsLayout && ContainerFlags.HasFlag(EIoContainerFlags.Encrypted)
-        && EncryptionMethod is not (EIoEncryptionMethod.None or EIoEncryptionMethod.AES);
-
-    public int TocSectionIVCount => HasEncryptedTocSections && EncryptionMethod == EIoEncryptionMethod.AES_CTR ? EncryptedTocSectionIVCount : 0;
-
     internal ulong[] CustomGameData;
+
+    // 定数とメソッド名は本家に合わせている（本家側のコードがそのまま通るように）
+    public const uint EncryptedTocSectionIVCount = 2;
+    public const uint RuntimeBlockIVIdx = 0;
+    public const uint ToolingBlockIVIdx = 1;
+
+    /// <summary>EncryptedTocSections 以降のレイアウト。チャンクID・メタ・ソースハッシュのサイズがヘッダーに入る。</summary>
+    public bool HasTocSectionsLayout => Version >= EIoStoreTocVersion.EncryptedTocSections;
 
     public FIoStoreTocHeader(FArchive Ar)
     {
@@ -134,4 +129,14 @@ public class FIoStoreTocHeader
 
         Ar.Position = Ar.Position.Align(4);
     }
+
+    /// <summary>
+    /// ランタイムブロック（チャンクID＋ディレクトリインデックス）とツーリングブロック（メタ＋ソースハッシュ）が暗号化されているか。
+    /// None / AES(ECB) のコンテナはセクション暗号化の対象外。
+    /// </summary>
+    public bool HasEncryptedTocSections() => HasTocSectionsLayout && ContainerFlags.HasFlag(EIoContainerFlags.Encrypted) && !EncryptionMethodExcludesStoredIVs();
+    public uint GetTocSectionIVCount() => HasEncryptedTocSections() && EncryptionMethodNeedsStoredIVs() ? EncryptedTocSectionIVCount : 0;
+
+    public bool EncryptionMethodNeedsStoredIVs() => EncryptionMethod == EIoEncryptionMethod.AES_CTR;
+    private bool EncryptionMethodExcludesStoredIVs() => EncryptionMethod is EIoEncryptionMethod.None or EIoEncryptionMethod.AES;
 }

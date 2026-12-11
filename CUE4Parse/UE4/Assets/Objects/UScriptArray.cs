@@ -40,6 +40,14 @@ public class UScriptArray
                 $"ArrayProperty element count {elementCount} is larger than the remaining archive size {Ar.Length - Ar.Position}");
         }
 
+        // unversioned properties are read by position only: with mappings that don't match the data (editor only
+        // properties of optional segments for example) anything can end up being read as a count
+        if (Ar.HasUnversionedProperties && Ar.ExportEnd is { } exportEnd && elementCount > exportEnd - Ar.Position)
+        {
+            throw new ParserException(Ar,
+                $"ArrayProperty element count {elementCount} is larger than the remaining export size {exportEnd - Ar.Position}");
+        }
+
         if (Ar.HasUnversionedProperties || type is ReadType.RAW || Ar.Game < GAME_UE4_0)
         {
             InnerTagData = tagData.InnerTypeData;

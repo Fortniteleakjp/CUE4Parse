@@ -37,6 +37,10 @@ namespace CUE4Parse.UE4.Assets.Readers
         // this to pick the realm's own import and export tables.
         internal int RealmIndex;
 
+        // Where the export this archive was created for ends, null when it wasn't created for one.
+        // Not carried over to clones, they can be moved anywhere.
+        internal long? ExportEnd;
+
         // The name map FNames carried by this archive must be resolved against. Unreal Engine resolves
         // them against the header the export was serialized from and always as package-local names
         // (see <c>FLinkerLoad::operator&lt;&lt;(FName&amp;)</c> using <c>HeaderData-&gt;NameMap</c>),

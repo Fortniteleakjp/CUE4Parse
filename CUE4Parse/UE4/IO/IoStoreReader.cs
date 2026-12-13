@@ -489,9 +489,9 @@ public partial class IoStoreReader : AbstractAesVfsReader
             return;
         }
 
+        DecryptTocSections();
         if (!HasDirectoryIndex || TocResource.GetDirectoryIndexBuffer() is not { } indexBuffer) throw new ParserException("No directory index");
         using var directoryIndex = new GenericBufferReader(DecryptIfEncrypted(indexBuffer, IsEncrypted, true));
-        DecryptTocSections();
 
         string mountPoint;
         try

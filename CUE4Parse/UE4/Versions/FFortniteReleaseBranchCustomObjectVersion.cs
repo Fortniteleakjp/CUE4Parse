@@ -103,6 +103,7 @@ public static class FFortniteReleaseBranchCustomObjectVersion
             < GAME_UE5_4 => Type.NaniteMaterialOverrideUsesEditorOnly,
             < GAME_UE5_5 => Type.PCGPointStructuredSerializer,
             < GAME_UE5_6 => Type.DynamicMeshAttributesSerializeBones,
+            < GAME_UE6_0 => Type.CommonUIPlatformNamingUpgradeOption,
             _ => Type.LatestVersion
         };
     }

@@ -50,6 +50,7 @@ namespace CUE4Parse.UE4.IO.Objects
         DerivedData = 11,
         EditorDerivedData = 12,
         PackageResource = 13,
+        PrecompiledShaderCache = 14,
         MAX
     }
 

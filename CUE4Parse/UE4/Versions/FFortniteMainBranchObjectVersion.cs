@@ -840,6 +840,12 @@ public static class FFortniteMainBranchObjectVersion
         // RigLogic: cooked RigLogic dump and MinRuntimeDNA live in FByteBulkData
         RigLogicStreamableRuntimeDump,
 
+        // 旧来のレイトレース半透明を削除（Lumen のレイトレース半透明へ自動で移行する）
+        RemoveLegacyRayTracedTranslucency,
+
+        // 矩形ライトの強度が 2 倍ずれていたのを修正（UE-395438）
+        RectLightFixedTwoSidedFactor,
+
         // -----<new versions can be added above this line>-------------------------------------------------
         VersionPlusOne,
         LatestVersion = VersionPlusOne - 1
@@ -872,6 +878,7 @@ public static class FFortniteMainBranchObjectVersion
             < GAME_UE5_6 => Type.SolverIterationsDataSupportInChaosVisualDebugger,
             < GAME_UE5_7 => Type.PCGChangedSurfaceSamplerDefaultGridCreationMode,
             < GAME_UE5_8 => Type.LandscapeAdvancedWeightBlending,
+            < GAME_UE6_0 => Type.AnimSequenceTransformProviderLayers,
             _ => Type.LatestVersion
         };
     }

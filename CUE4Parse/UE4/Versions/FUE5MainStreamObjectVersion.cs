@@ -419,6 +419,7 @@ public static class FUE5MainStreamObjectVersion
             < GAME_UE5_4 => Type.ClothCollectionSingleLodSchema,
             < GAME_UE5_6 => Type.VisualLoggerAddedSeparateWorldTime,
             < GAME_UE5_8 => Type.RuntimeVirtualTextureMaterialValidation,
+            < GAME_UE6_0 => Type.SkeletalMeshUnifiedBoneMap,
             _ => Type.LatestVersion
         };
     }

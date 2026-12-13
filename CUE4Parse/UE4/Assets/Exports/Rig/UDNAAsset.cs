@@ -27,17 +27,16 @@ public class UDNAAsset : UObject
         if (FDNAAssetCustomVersion.Get(Ar) < FDNAAssetCustomVersion.Type.BeforeCustomVersionWasAdded)
             return;
 
-        // UE6 optimized cooking (bUseOptimizedCooking, on by default): an IsValid flag, then either the minimum
-        // runtime DNA inline followed by the RigLogic dump, or (FortniteMain RigLogicStreamableRuntimeDump) both
-        // stored in FByteBulkData.
+        // UE6 の最適化クック（bUseOptimizedCooking、既定で有効）: IsValid の後に、最小ランタイム DNA と RigLogic のダンプを
+        // FByteBulkData で持つ形式（FortniteMain RigLogicStreamableRuntimeDump 以降）か、DNA をそのまま置いて rl4 が続く旧形式が来る。
+        // エンジンは FDNAAssetCustomVersion の IntroduceOptimizedSerializationDuringCooking で判定するが、
+        // ここの FDNAAssetCustomVersion にはその値が無いので、エンジンのバージョンで代用する（DNA.cpp と同じ判定）
         if (Ar.Game >= GAME_UE6_0 && (Ar.IsLoadingFromCookedPackage || Ar.Owner is IoPackage) && GetOrDefault("bUseOptimizedCooking", true))
         {
             if (!Ar.ReadBoolean())
                 return;
 
-            var signature = Ar.ReadBytes(3);
-            Ar.Position -= 3;
-            if (!signature.SequenceEqual(_signature))
+            if (FFortniteMainBranchObjectVersion.Get(Ar) >= FFortniteMainBranchObjectVersion.Type.RigLogicStreamableRuntimeDump)
             {
                 var minRuntimeDNA = new FByteBulkData(Ar);
                 _ = new FByteBulkData(Ar); // RigLogic runtime dump

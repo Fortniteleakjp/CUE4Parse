@@ -21,10 +21,11 @@ public readonly struct FByteBulkDataHeader
     /// </summary>
     public long? InlinePayloadPosition { get; init; }
 
-    private const EBulkDataFlags NotInlineFlags = BULKDATA_PayloadAtEndOfFile | BULKDATA_PayloadInSeperateFile |
-        BULKDATA_OptionalPayload | BULKDATA_MemoryMappedPayload | BULKDATA_Unused;
-
-    public static bool IsInlinePayload(EBulkDataFlags flags) => (flags & NotInlineFlags) == 0;
+    /// <summary>
+    /// エンジンはこのフラグだけでインラインかを決め（BulkData.cpp の GetIoChunkTypeFromFlags / SetFlagsFromDiskWrittenValues）、
+    /// クック時もちょうどそのペイロードのオフセットをパッケージのチャンク内へ付け替える（PSO.cpp）
+    /// </summary>
+    public static bool IsInlinePayload(EBulkDataFlags flags) => (flags & BULKDATA_PayloadAtEndOfFile) == 0;
 
     public FByteBulkDataHeader(EBulkDataFlags bulkDataFlags, int elementCount, uint sizeOnDisk, long offsetInFile, FBulkDataCookedIndex cookedIndex)
     {

@@ -208,6 +208,10 @@ public sealed class IoPackage : AbstractUePackage
                 cellOffsets.CellExportMapOffset = summary.ExportBundleEntriesOffset;
             }
 
+            // エクスポート表の後ろにはセルのインポート表が続くので、そこまでがエクスポート表（ZenPackageHeader.cpp と同じ）。
+            // Verse のセルが無いパッケージでは、どちらも ExportBundleEntriesOffset なので値は変わらない
+            realm.Summary.ExportCount = (cellOffsets.CellImportMapOffset - summary.ExportMapOffset) / FExportMapEntry.Size;
+
             // Name map
             realm.NameMap = FNameEntrySerialized.LoadNameBatch(uassetAr);
             realm.Summary.NameCount = realm.NameMap.Length;
@@ -272,8 +276,10 @@ public sealed class IoPackage : AbstractUePackage
             }
 
             // Export bundle entries
-            uassetAr.Position = cellOffsets.CellImportMapOffset;
-            exportBundleEntries = uassetAr.ReadArray<FExportBundleEntry>(realm.Summary.ExportCount * 2);
+            // セルのエクスポートもエントリを持ち、エクスポート表より後ろの番号になるので読み飛ばす（ZenPackageHeader.cpp と同じ）
+            uassetAr.Position = summary.ExportBundleEntriesOffset;
+            exportBundleEntries = uassetAr.ReadArray<FExportBundleEntry>((realm.Summary.ExportCount + realm.CellExportMap.Length) * 2)
+                .Where(entry => entry.LocalExportIndex < (uint) realm.Summary.ExportCount).ToArray();
 
             (var storeEntry, realm.ImportedPackageIds) = GetStoreEntryAndImportedPackageIds(realm, containerHeader, provider, isOptionalSegment);
             if (uassetAr.Game < GAME_UE5_3)

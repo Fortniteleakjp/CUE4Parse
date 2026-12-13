@@ -86,7 +86,8 @@ public class FPackageOffsetTable
             Ar.Position += 2;
             Ar.Position += sizeof(uint); // overflow offset low
             var size = Ar.Read<uint>();
-            return magic == Magic && version == Version && entrySize == EntrySize && size >= EntrySize && size % EntrySize == 0;
+            return magic == Magic && version == Version && entrySize == EntrySize && size >= EntrySize && size % EntrySize == 0
+                && size - EntrySize <= Ar.Length - (pos + EntrySize);
         }
         finally
         {

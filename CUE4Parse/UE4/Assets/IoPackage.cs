@@ -106,7 +106,7 @@ public sealed class IoPackage : AbstractUePackage
         string? archiveName = null)
         : base(uasset.Name.SubstringBeforeLast('.'), provider, archiveName)
     {
-        _globalData = provider?.GlobalData ?? throw new ParserException("Found IoStore Package but global data is missing, can't serialize");
+        _globalData = provider?.GlobalData ?? throw new IoGlobalException(uasset, "Found IoStore Package but global data is missing, can't serialize");
 
         var baseRealm = ReadRealm(uasset, containerHeader, provider, false, 0);
         _game = baseRealm.Archive.Game;
@@ -181,7 +181,6 @@ public sealed class IoPackage : AbstractUePackage
                 PackageFlags = summary.PackageFlags,
                 TotalHeaderSize = summary.GraphDataOffset + (int) summary.HeaderSize,
                 NameOffset = (int) uassetAr.Position,
-                ExportCount = (summary.ExportBundleEntriesOffset - summary.ExportMapOffset) / FExportMapEntry.Size,
                 ExportOffset = summary.ExportMapOffset,
                 ImportCount = (summary.ExportMapOffset - summary.ImportMapOffset) / FPackageObjectIndex.Size,
                 ImportOffset = summary.ImportMapOffset,
@@ -207,10 +206,6 @@ public sealed class IoPackage : AbstractUePackage
                 cellOffsets.CellImportMapOffset = summary.ExportBundleEntriesOffset;
                 cellOffsets.CellExportMapOffset = summary.ExportBundleEntriesOffset;
             }
-
-            // エクスポート表の後ろにはセルのインポート表が続くので、そこまでがエクスポート表（ZenPackageHeader.cpp と同じ）。
-            // Verse のセルが無いパッケージでは、どちらも ExportBundleEntriesOffset なので値は変わらない
-            realm.Summary.ExportCount = (cellOffsets.CellImportMapOffset - summary.ExportMapOffset) / FExportMapEntry.Size;
 
             // Name map
             realm.NameMap = FNameEntrySerialized.LoadNameBatch(uassetAr);
@@ -258,6 +253,7 @@ public sealed class IoPackage : AbstractUePackage
 
             // Export map
             uassetAr.Position = summary.ExportMapOffset;
+            realm.Summary.ExportCount = (cellOffsets.CellImportMapOffset - summary.ExportMapOffset) / FExportMapEntry.Size;
             realm.ExportMap = uasset.ReadArray(realm.Summary.ExportCount, () => new FExportMapEntry(uassetAr));
 
             // Cell Import Map
@@ -650,6 +646,9 @@ public sealed class IoPackage : AbstractUePackage
         }
         else foreach (var entry in realm.ExportBundleEntries)
         {
+            if (entry.LocalExportIndex >= realm.ExportMap.Length)
+                continue; // Cell export
+
             ProcessEntry(entry, realm.AllExportDataOffset + (int) realm.ExportMap[entry.LocalExportIndex].CookedSerialOffset, true);
         }
 

@@ -28,14 +28,16 @@ public partial class IoStoreReader : AbstractAesVfsReader
 
     public readonly FIoStoreTocResource TocResource;
     public readonly Dictionary<FIoChunkId, FIoOffsetAndLength>? TocImperfectHashMapFallback;
-    private Lazy<FIoContainerHeader?> _containerHeader;
+    private Lazy<FIoContainerHeader?>? _containerHeader;
     private int _packageDataChunkCount = -1;
-    public FIoContainerHeader? ContainerHeader => _containerHeader.Value;
+    public FIoContainerHeader? ContainerHeader => _containerHeader?.Value;
     public Dictionary<FPackageId, GameFile> PackageIdIndex { get; private set; } = [];
     public Dictionary<FPackageId, GameFile> OptionalSegmentPackageIdIndex { get; private set; } = [];
 
     internal int GetPackageDataChunkCount()
     {
+        if (TocResource.ChunkIds.Length == 0)
+            return 0;
         if (_packageDataChunkCount >= 0)
             return _packageDataChunkCount;
 
@@ -52,7 +54,7 @@ public partial class IoStoreReader : AbstractAesVfsReader
         return _packageDataChunkCount = count;
     }
 
-    public override string MountPoint { get; protected set; }
+    public override string MountPoint { get; protected set; } = string.Empty;
     public sealed override long Length { get; set; }
 
     public override bool HasDirectoryIndex => TocResource.DirectoryIndexBufferOffset != -1;
@@ -120,34 +122,51 @@ public partial class IoStoreReader : AbstractAesVfsReader
         ContainerStreams = containerStreams;
         if (TocResource.ChunkPerfectHashSeeds != null)
         {
-            TocImperfectHashMapFallback = new Dictionary<FIoChunkId, FIoOffsetAndLength>();
-            if (TocResource.ChunkIndicesWithoutPerfectHash != null)
-            {
-                foreach (var chunkIndexWithoutPerfectHash in TocResource.ChunkIndicesWithoutPerfectHash)
-                {
-                    TocImperfectHashMapFallback[TocResource.ChunkIds[chunkIndexWithoutPerfectHash]] = TocResource.ChunkOffsetLengths[chunkIndexWithoutPerfectHash];
-                }
-            }
+            TocImperfectHashMapFallback = [];
         }
 #if GENERATE_CHUNK_ID_DICT
-            else
-            {
-                TocImperfectHashMapFallback = new Dictionary<FIoChunkId, FIoOffsetAndLength>((int) TocResource.Header.TocEntryCount);
-                for (var i = 0; i < TocResource.ChunkIds.Length; i++)
-                {
-                    TocImperfectHashMapFallback[TocResource.ChunkIds[i]] = TocResource.ChunkOffsetLengths[i];
-                }
-            }
+        else
+        {
+            TocImperfectHashMapFallback = new Dictionary<FIoChunkId, FIoOffsetAndLength>((int) TocResource.Header.TocEntryCount);
+        }
 #endif
+
+        if (TocResource.ChunkIds.Length > 0)
+            InitializeChunkLookup();
+
         if (TocResource.Header.Version > EIoStoreTocVersion.Latest)
         {
             Log.Warning("Io Store \"{0}\" has unsupported version {1}", Path, (int) TocResource.Header.Version);
         }
     }
 
+    // Deferred initialization until after decryption of the chunk ids
+    private void InitializeChunkLookup()
+    {
+        if (TocImperfectHashMapFallback == null)
+            return;
+
+        if (TocResource.ChunkIndicesWithoutPerfectHash != null)
+        {
+            foreach (var index in TocResource.ChunkIndicesWithoutPerfectHash)
+            {
+                TocImperfectHashMapFallback[TocResource.ChunkIds[index]] = TocResource.ChunkOffsetLengths[index];
+            }
+        }
+#if GENERATE_CHUNK_ID_DICT
+        else if (TocResource.ChunkPerfectHashSeeds == null)
+        {
+            for (var i = 0; i < TocResource.ChunkIds.Length; i++)
+            {
+                TocImperfectHashMapFallback[TocResource.ChunkIds[i]] = TocResource.ChunkOffsetLengths[i];
+            }
+        }
+#endif
+    }
+
     public override byte[] Extract(VfsEntry entry, FByteBulkDataHeader? header = null)
     {
-        if (!(entry is FIoStoreEntry ioEntry) || entry.Vfs != this) throw new ArgumentException($"Wrong io store reader, required {entry.Vfs.Path}, this is {Path}");
+        if (entry is not FIoStoreEntry ioEntry || entry.Vfs != this) throw new ArgumentException($"Wrong io store reader, required {entry.Vfs.Path}, this is {Path}");
 
         var offset = ioEntry.Offset;
         var size = ioEntry.Size;
@@ -175,7 +194,7 @@ public partial class IoStoreReader : AbstractAesVfsReader
         if (TocResource.ChunkPerfectHashSeeds != null)
         {
             var chunkCount = TocResource.Header.TocEntryCount;
-            if (chunkCount == 0)
+            if (TocResource.ChunkIds.Length == 0)
             {
                 outOffsetLength = default;
                 return false;
@@ -460,8 +479,6 @@ public partial class IoStoreReader : AbstractAesVfsReader
         var watch = new Stopwatch();
         watch.Start();
 
-        // 暗号化 TOC セクションの復号は ProcessIndex 内の DecryptTocSections で行う。
-        // キー検証後に復号し、ChunkIds から作る索引も作り直す必要があるため、ここ（本家の位置）では呼ばない。
         ProcessIndex(pathComparer);
         InitializeContainerHeader();
 
@@ -489,7 +506,6 @@ public partial class IoStoreReader : AbstractAesVfsReader
             return;
         }
 
-        DecryptTocSections();
         if (!HasDirectoryIndex || TocResource.GetDirectoryIndexBuffer() is not { } indexBuffer) throw new ParserException("No directory index");
         using var directoryIndex = new GenericBufferReader(DecryptIfEncrypted(indexBuffer, IsEncrypted, true));
 
@@ -505,6 +521,12 @@ public partial class IoStoreReader : AbstractAesVfsReader
 
         ValidateMountPoint(ref mountPoint);
         MountPoint = mountPoint;
+
+        if (TocResource.ChunkIds.Length == 0)
+        {
+            TocResource.DecryptSections(AesKey);
+            InitializeChunkLookup();
+        }
 
         var directoryEntries = directoryIndex.ReadArray<FIoDirectoryIndexEntry>();
         var fileEntries = directoryIndex.ReadArray<FIoFileIndexEntry>();
@@ -525,39 +547,18 @@ public partial class IoStoreReader : AbstractAesVfsReader
         }
     }
 
-    /// <summary>
-    /// UE6 EncryptedTocSections: the chunk ids are only known once the container key is, so the lookups built
-    /// from them in the constructor are rebuilt here.
-    /// </summary>
-    private void DecryptTocSections()
-    {
-        if (!TocResource.HasEncryptedSectionsPending) return;
-        EnsureValidAesKey(AesKey, true);
-        TocResource.DecryptSections(AesKey!);
-
-        if (TocImperfectHashMapFallback != null && TocResource.ChunkIndicesWithoutPerfectHash != null)
-        {
-            TocImperfectHashMapFallback.Clear();
-            foreach (var chunkIndexWithoutPerfectHash in TocResource.ChunkIndicesWithoutPerfectHash)
-            {
-                TocImperfectHashMapFallback[TocResource.ChunkIds[chunkIndexWithoutPerfectHash]] = TocResource.ChunkOffsetLengths[chunkIndexWithoutPerfectHash];
-            }
-        }
-        _packageDataChunkCount = -1;
-    }
-
     protected override byte[] DecryptBytes(byte[] bytes, int beginOffset, int count, FAesKey key, bool isIndex)
     {
         if (TocResource.EncryptionMethod != EIoEncryptionMethod.AES_CTR)
             return base.DecryptBytes(bytes, beginOffset, count, key, isIndex);
         if (!isIndex)
             throw new InvalidOperationException("AES-CTR IoStore data requires a compression-block IV.");
-        if (TocResource.Header.HasEncryptedTocSections())
-            return TocResource.DecryptDirectoryIndex(bytes, beginOffset, count, key);
 
-        // 旧レイアウトではディレクトリインデックス用の IV が EncryptionIVs の末尾に入っている
-        var directoryIndexIv = TocResource.EncryptionIVs[^1];
-        return bytes.CryptCtr(beginOffset, count, key, directoryIndexIv.Bytes);
+        if (!TocResource.Header.HasEncryptedTocSections())
+            return bytes.CryptCtr(beginOffset, count, key, TocResource.EncryptionIVs[^1].Bytes);
+
+        var iv = TocResource.TocSectionsIVs[FIoStoreTocHeader.RuntimeBlockIVIdx];
+        return bytes.CryptCtr(beginOffset, count, key, iv.Bytes, TocResource.Header.ChunkIdsSize / Aes.ALIGN);
     }
 
     private byte[] DecryptCompressionBlock(byte[] bytes, int count, int blockIndex, bool bypassMountPointCheck)
@@ -639,7 +640,7 @@ public partial class IoStoreReader : AbstractAesVfsReader
 
     protected void InitializeContainerHeader() => _containerHeader = new Lazy<FIoContainerHeader?>(ReadContainerHeader);
 
-    private FIoContainerHeader ReadContainerHeader()
+    private FIoContainerHeader? ReadContainerHeader()
     {
         try
         {
@@ -651,7 +652,7 @@ public partial class IoStoreReader : AbstractAesVfsReader
         {
             if (Game >= GAME_UE5_0)
                 throw;
-            return null!;
+            return null;
         }
     }
 

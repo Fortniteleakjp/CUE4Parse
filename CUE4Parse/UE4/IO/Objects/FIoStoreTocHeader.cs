@@ -34,7 +34,7 @@ public enum EIoContainerFlags : byte
     Signed		= (1 << 2),
     Indexed		= (1 << 3),
     OnDemand	= (1 << 4),
-    Patch		= (1 << 5),
+    Patch       = (1 << 5),
 }
 
 public class FIoStoreTocHeader
@@ -73,13 +73,9 @@ public class FIoStoreTocHeader
 
     internal ulong[] CustomGameData;
 
-    // 定数とメソッド名は本家に合わせている（本家側のコードがそのまま通るように）
     public const uint EncryptedTocSectionIVCount = 2;
     public const uint RuntimeBlockIVIdx = 0;
     public const uint ToolingBlockIVIdx = 1;
-
-    /// <summary>EncryptedTocSections 以降のレイアウト。チャンクID・メタ・ソースハッシュのサイズがヘッダーに入る。</summary>
-    public bool HasTocSectionsLayout => Version >= EIoStoreTocVersion.EncryptedTocSections;
 
     public FIoStoreTocHeader(FArchive Ar)
     {
@@ -112,7 +108,7 @@ public class FIoStoreTocHeader
         TocChunkPerfectHashSeedsCount = Ar.Read<uint>();
         PartitionSize = Ar.Read<ulong>();
         TocChunksWithoutPerfectHashCount = Ar.Read<uint>();
-        if (Ar.Game < GAME_UE6_0)
+        if (Ar.Game < GAME_UE6_0 && Version < EIoStoreTocVersion.ContainerEncryptionMethod)
         {
             Ar.Position += sizeof(uint); // _reserved7
             CustomGameData = Ar.ReadArray<ulong>(5); // _reserved8
@@ -121,7 +117,7 @@ public class FIoStoreTocHeader
         {
             TocSourceHashCount = Ar.Read<uint>(); // _reserved7
             EncryptionIVCount = Ar.Read<uint>(); // _reserved8[0]
-            ChunkIdsSize = Ar.Read<uint>(); // EncryptedTocSections
+            ChunkIdsSize = Ar.Read<uint>(); // _reserved8[1]
             ChunkMetaDataSize = Ar.Read<uint>();
             SourceHashesSize = Ar.Read<uint>();
             _reserved9 = Ar.ReadArray<ulong>(3);
@@ -130,13 +126,9 @@ public class FIoStoreTocHeader
         Ar.Position = Ar.Position.Align(4);
     }
 
-    /// <summary>
-    /// ランタイムブロック（チャンクID＋ディレクトリインデックス）とツーリングブロック（メタ＋ソースハッシュ）が暗号化されているか。
-    /// None / AES(ECB) のコンテナはセクション暗号化の対象外。
-    /// </summary>
-    public bool HasEncryptedTocSections() => HasTocSectionsLayout && ContainerFlags.HasFlag(EIoContainerFlags.Encrypted) && !EncryptionMethodExcludesStoredIVs();
+    public bool HasEncryptedTocSections() => Version >= EIoStoreTocVersion.EncryptedTocSections && ContainerFlags.HasFlag(EIoContainerFlags.Encrypted) && !EncryptionMethodExcludesStoredIVs();
     public uint GetTocSectionIVCount() => HasEncryptedTocSections() && EncryptionMethodNeedsStoredIVs() ? EncryptedTocSectionIVCount : 0;
 
     public bool EncryptionMethodNeedsStoredIVs() => EncryptionMethod == EIoEncryptionMethod.AES_CTR;
-    private bool EncryptionMethodExcludesStoredIVs() => EncryptionMethod is EIoEncryptionMethod.None or EIoEncryptionMethod.AES;
+    private bool EncryptionMethodExcludesStoredIVs() => EncryptionMethod == EIoEncryptionMethod.None || EncryptionMethod == EIoEncryptionMethod.AES;
 }

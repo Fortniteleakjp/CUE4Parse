@@ -44,7 +44,7 @@ public class FStaticMeshRayTracingProxyLOD
                 _ = new FRawStaticIndexBuffer(Ar); // OpacityMicromapIndexBuffer
         }
 
-        if (Ar.Game >= GAME_UE5_6)
+        if (Ar.Game is >= GAME_UE5_6 or GAME_SilverPalace)
             bBuffersInlined = Ar.ReadBoolean(); // always false ???
 
         if (bBuffersInlined)
@@ -56,7 +56,7 @@ public class FStaticMeshRayTracingProxyLOD
             StreamableData = new FByteBulkData(Ar);
         }
 
-        if (Ar.Game >= GAME_UE5_6)
+        if (Ar.Game is >= GAME_UE5_6 or GAME_SilverPalace)
             SerializeMetaData(Ar);
     }
 
